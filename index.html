@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>SNSエージェント</title>
+
+  <!-- PWA設定（薄青バーなし・フルスクリーン・ホーム画面アイコン） -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="SNSエージェント">
+  <meta name="theme-color" content="#4f46e5">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    textarea {
+      resize: vertical;
+    }
+    .spinner {
+      border: 2px solid #e2e8f0;
+      border-top: 2px solid #2563eb;
+      border-radius: 50%;
+      width: 14px;
+      height: 14px;
+      animation: spin 0.8s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body class="p-3 sm:p-5 max-w-4xl mx-auto">
+
+  <!-- ヘッダー -->
+  <header class="flex items-start justify-between gap-3 mb-3">
+    <div>
+      <h1 class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">SNSエージェント</h1>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">投稿下書き・コメント返信の確認と承認</p>
+    </div>
+    <span id="appVersion" class="text-[11px] font-medium bg-slate-200/70 text-slate-600 px-2.5 py-1 rounded-full whitespace-nowrap">
+      v2.1.2
+    </span>
+  </header>
+
+  <!-- Metaトークン状態バー -->
+  <div id="tokenBanner" class="mb-2 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm shadow-sm">
+    <div class="flex items-center gap-2">
+      <span id="tokenDot" class="inline-block w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+      <span id="tokenText" class="text-slate-600 font-medium">Metaトークン: 未確認（「チェック」ボタンで確認）</span>
+    </div>
+    <button onclick="checkMetaToken()" id="tokenCheckBtn" class="text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg transition">
+      チェック
+    </button>
+  </div>
+
+  <!-- X API状態バー（クレジット切れ / 認証エラー時のみ表示） -->
+  <div id="xStatusBanner" class="hidden mb-3 px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm shadow-sm">
+    <div class="flex items-center gap-2">
+      <span class="inline-block w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+      <span id="xStatusText" class="text-rose-700 font-semibold"></span>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="https://console.x.com" target="_blank" class="text-xs font-semibold text-rose-700 underline hover:text-rose-900">
+        X Console
+      </a>
+      <button onclick="dismissXStatus()" class="text-xs font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-2.5 py-1 rounded-lg transition">
+        閉じる
+      </button>
+    </div>
+  </div>
+
+  <!-- トースト通知エリア -->
+  <div id="toast" class="hidden mb-3 px-4 py-3 rounded-xl text-sm font-medium border shadow-sm"></div>
+
+  <!-- 上部アクションボタン -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-4">
+    <button id="btnIdeas" onclick="handleGenerateIdeas()" class="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold py-2.5 px-2 sm:px-3 rounded-xl text-xs sm:text-sm shadow-sm transition flex items-center justify-center gap-1.5">
+      ネタ5件提案
+    </button>
+    <button id="btnDraft" onclick="handleGenerateNextDraft()" class="bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-2 sm:px-3 rounded-xl text-xs sm:text-sm shadow-sm transition flex items-center justify-center gap-1.5">
+      下書き生成
+    </button>
+    <button id="btnFetchComments" onclick="handleFetchComments()" class="bg-slate-700 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold py-2.5 px-2 sm:px-3 rounded-xl text-xs sm:text-sm shadow-sm transition flex items-center justify-center gap-1.5">
+      コメント取得
+    </button>
+    <button id="btnComment" onclick="handleProcessNextComment()" class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold py-2.5 px-2 sm:px-3 rounded-xl text-xs sm:text-sm shadow-sm transition flex items-center justify-center gap-1.5">
+      コメント判定
+    </button>
+  </div>
+
+  <!-- タブ切り替え -->
+  <div class="flex border-b border-slate-200 mb-4">
+    <button id="tabPosts" onclick="switchTab('posts')" class="flex-1 py-2.5 text-sm font-bold text-indigo-600 border-b-2 border-indigo-600 transition">
+      投稿管理 (<span id="postCount">0</span>)
+    </button>
+    <button id="tabComments" onclick="switchTab('comments')" class="flex-1 py-2.5 text-sm font-bold text-slate-500 border-b-2 border-transparent hover:text-slate-700 transition">
+      コメント (<span id="commentCount">0</span>)
+    </button>
+  </div>
+
+  <!-- ローディング表示 -->
+  <div id="loading" class="hidden py-10 text-center text-slate-500 text-sm">
+    <span class="spinner mr-2 align-middle"></span>読み込み中...
+  </div>
+
+  <!-- 投稿管理一覧 -->
+  <div id="postsContainer" class="space-y-4"></div>
+
+  <!-- コメント一覧 -->
+  <div id="commentsContainer" class="hidden space-y-4"></div>
+
+  <!-- 削除確認モーダル -->
+  <div id="deleteModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl border border-slate-200">
+      <h3 class="text-base font-bold text-slate-900 mb-2">投稿を削除しますか？</h3>
+      <p class="text-sm text-slate-600 mb-5">
+        <span id="deleteTargetId" class="font-bold text-slate-900"></span> のデータを「投稿管理」シートから完全に削除します。この操作は取り消せません。
+      </p>
+      <div class="flex gap-2 justify-end">
+        <button onclick="closeDeleteModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+          キャンセル
+        </button>
+        <button onclick="confirmDeletePost()" id="confirmDeleteBtn" class="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 transition">
+          削除する
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ★ここだけ書き換えてください★
+     * GASの「デプロイ」→「ウェブアプリ」で発行されたURL（/exec で終わるURL）
+     */
+    const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxkQOMs3UO3saJHcKu3-FIeK_8Bka0-YUU6NCCatJjBhP6Nt09YvtOSNMaFeTepa-Ew/exec';
+
+    /**
+     * GASバックエンド（Code.gs の doPost）を呼び出す共通関数
+     */
+    async function callGas(action, ...args) {
+      if (!GAS_API_URL || GAS_API_URL.includes('ここにあなたのデプロイIDを貼る')) {
+        throw new Error('index.html 内の GAS_API_URL をご自身のGASウェブアプリURLに書き換えてください。');
+      }
+      const res = await fetch(GAS_API_URL, {
+        method: 'POST',
+        headers: {
+          // CORSプリフライトを避けるため text/plain で送信
+          'Content-Type': 'text/plain;charset=utf-8'
+        },
+        body: JSON.stringify({ action: action, args: args })
+      });
+      if (!res.ok) {
+        throw new Error(`通信エラー (HTTP ${res.status})`);
+      }
+      const json = await res.json();
+      if (!json.ok) {
+        throw new Error(json.error || 'サーバーエラーが発生しました');
+      }
+      return json.data;
+    }
+
+    let currentData = { posts: [], comments: [] };
+    let activeTab = 'posts';
+    let pendingDeleteRow = null;
+
+    function showToast(message, isError = false) {
+      const el = document.getElementById('toast');
+      el.textContent = message;
+      el.className = isError
+        ? 'mb-3 px-4 py-3 rounded-xl text-sm font-medium border bg-rose-50 border-rose-200 text-rose-700 shadow-sm'
+        : 'mb-3 px-4 py-3 rounded-xl text-sm font-medium border bg-emerald-50 border-emerald-200 text-emerald-700 shadow-sm';
+      el.classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function setLoading(isLoading) {
+      document.getElementById('loading').classList.toggle('hidden', !isLoading);
+    }
+
+    function setButtonsDisabled(disabled) {
+      ['btnIdeas', 'btnDraft', 'btnFetchComments', 'btnComment'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) b.disabled = disabled;
+      });
+    }
+
+    function switchTab(tab) {
+      activeTab = tab;
+      const isPosts = tab === 'posts';
+      document.getElementById('postsContainer').classList.toggle('hidden', !isPosts);
+      document.getElementById('commentsContainer').classList.toggle('hidden', isPosts);
+
+      document.getElementById('tabPosts').className = isPosts
+        ? 'flex-1 py-2.5 text-sm font-bold text-indigo-600 border-b-2 border-indigo-600 transition'
+        : 'flex-1 py-2.5 text-sm font-bold text-slate-500 border-b-2 border-transparent hover:text-slate-700 transition';
+      document.getElementById('tabComments').className = !isPosts
+        ? 'flex-1 py-2.5 text-sm font-bold text-indigo-600 border-b-2 border-indigo-600 transition'
+        : 'flex-1 py-2.5 text-sm font-bold text-slate-500 border-b-2 border-transparent hover:text-slate-700 transition';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function statusBadgeClass(status) {
+      if (status === '投稿済' || status === '返信済') return 'bg-emerald-100 text-emerald-800';
+      if (status === '承認済') return 'bg-sky-100 text-sky-800';
+      if (status === '確認待ち') return 'bg-amber-100 text-amber-800';
+      if (status === '再生成依頼') return 'bg-rose-100 text-rose-800';
+      if (status === '下書き依頼') return 'bg-indigo-100 text-indigo-800';
+      return 'bg-slate-100 text-slate-700';
+    }
+
+    function renderMetaTokenBanner(res) {
+      const banner = document.getElementById('tokenBanner');
+      const dot = document.getElementById('tokenDot');
+      const text = document.getElementById('tokenText');
+
+      if (!res || res.status === 'error' || res.status === 'expired' || res.status === 'missing') {
+        banner.className = 'mb-2 px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm shadow-sm';
+        dot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-rose-500';
+        text.className = 'text-rose-700 font-semibold';
+        text.textContent = (res && res.message) ? res.message : 'Metaトークンの確認に失敗しました';
+      } else if (res.status === 'warning') {
+        banner.className = 'mb-2 px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm shadow-sm';
+        dot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-amber-500';
+        text.className = 'text-amber-800 font-semibold';
+        text.textContent = res.message;
+      } else {
+        banner.className = 'mb-2 px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm shadow-sm';
+        dot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-emerald-500';
+        text.className = 'text-emerald-800 font-medium';
+        text.textContent = res.message;
+      }
+    }
+
+    function renderXStatusBanner(xStatus) {
+      const banner = document.getElementById('xStatusBanner');
+      const text = document.getElementById('xStatusText');
+      if (!xStatus || !xStatus.message) {
+        banner.classList.add('hidden');
+        return;
+      }
+      text.textContent = xStatus.updatedAt
+        ? `${xStatus.message}（${xStatus.updatedAt} 検知）`
+        : xStatus.message;
+      banner.classList.remove('hidden');
+    }
+
+    async function dismissXStatus() {
+      document.getElementById('xStatusBanner').classList.add('hidden');
+      try {
+        await callGas('clearXApiStatus');
+      } catch (e) {}
+    }
+
+    async function checkMetaToken() {
+      const btn = document.getElementById('tokenCheckBtn');
+      const text = document.getElementById('tokenText');
+      if (btn) btn.disabled = true;
+      if (text) text.textContent = 'Metaトークン確認中...';
+
+      try {
+        const res = await callGas('checkMetaTokenStatus');
+        renderMetaTokenBanner(res);
+      } catch (err) {
+        renderMetaTokenBanner({ status: 'error', message: 'Metaトークン確認エラー: ' + err.message });
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function loadData() {
+      setLoading(true);
+      try {
+        const data = await callGas('getDashboardData');
+        currentData = data || { posts: [], comments: [] };
+        if (data && data.version) {
+          document.getElementById('appVersion').textContent = `${data.version} / ${data.updatedAt || ''}`;
+        }
+        renderXStatusBanner(data ? data.xStatus : null);
+        document.getElementById('postCount').textContent = currentData.posts.length;
+        document.getElementById('commentCount').textContent = currentData.comments.length;
+        renderPosts(currentData.posts);
+        renderComments(currentData.comments);
+      } catch (err) {
+        showToast('データ取得エラー: ' + err.message, true);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    function renderPlatformCheckbox(rowNum, platform, label, postedPlatforms, lastPostedAt) {
+      const isPosted = (postedPlatforms || []).includes(platform);
+      const lastDt = (lastPostedAt && lastPostedAt[platform]) ? lastPostedAt[platform] : '';
+      const lastHtml = lastDt
+        ? `<span class="text-[11px] text-slate-500">前回: ${escapeHtml(lastDt)}</span>`
+        : '';
+
+      if (isPosted) {
+        return `
+          <div class="flex items-center gap-2">
+            ${lastHtml}
+            <span class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+              ✓ 投稿済
+            </span>
+          </div>
+        `;
+      }
+      return `
+        <div class="flex items-center gap-2">
+          ${lastHtml}
+          <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg cursor-pointer select-none">
+            <input type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 pub-check-${rowNum}" value="${platform}">
+            <span>投稿する</span>
+          </label>
+        </div>
+      `;
+    }
+
+    function renderPosts(posts) {
+      const container = document.getElementById('postsContainer');
+      if (!posts || posts.length === 0) {
+        container.innerHTML = '<div class="py-12 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">投稿データがありません。</div>';
+        return;
+      }
+
+      container.innerHTML = posts.map(post => {
+        const r = post.rowNum;
+        const posted = post.postedPlatforms || [];
+        const lastPostedAt = post.lastPostedAt || {};
+        return `
+          <article class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
+            <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div class="flex items-baseline gap-2 min-w-0">
+                <span class="text-base font-bold text-slate-900">${escapeHtml(post.id)}</span>
+                <span class="text-xs text-slate-400">${escapeHtml(post.date)}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-full whitespace-nowrap ${statusBadgeClass(post.status)}">
+                  ${escapeHtml(post.status || '未設定')}
+                </span>
+                <button onclick="openDeleteModal(${r}, '${escapeHtml(post.id)}')" title="この投稿を削除" class="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">見出し（テーマ）</label>
+              <input id="title-${r}" type="text" value="${escapeHtml(post.title)}" placeholder="例：春のオーダーメイド旅 個別相談会のご案内"
+                class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">元ネタ・メモ</label>
+              <textarea id="memo-${r}" rows="2" placeholder="狙いや盛り込みたい要素"
+                class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">${escapeHtml(post.memo)}</textarea>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">参照画像（Instagram投稿用）</label>
+                <div class="flex items-center gap-2">
+                  <input type="file" accept="image/*" onchange="handleImageUpload(${r}, this)" class="text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200">
+                </div>
+                ${post.imageUrl ? `<a href="${escapeHtml(post.imageUrl)}" target="_blank" class="inline-block mt-1 text-xs text-indigo-600 hover:underline">アップロード済み画像を表示</a>` : '<p class="text-[11px] text-slate-400 mt-1">未アップロード</p>'}
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">生成トーン</label>
+                <div class="flex items-center gap-2">
+                  <select id="tone-${r}" class="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm bg-white">
+                    <option value="buzz">バズ狙い（2択・フック強め）</option>
+                    <option value="story">ストーリー・共感</option>
+                    <option value="standard">王道・案内重視</option>
+                  </select>
+                  <button onclick="handleGenerateSingle(${r})" class="px-3 py-2 rounded-xl text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 whitespace-nowrap transition">
+                    この1件を生成
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="space-y-4 pt-2">
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <label class="text-xs font-bold text-slate-700">X用</label>
+                  ${renderPlatformCheckbox(r, 'X', 'X用', posted, lastPostedAt)}
+                </div>
+                <textarea id="xPost-${r}" rows="4" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">${escapeHtml(post.xPost)}</textarea>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <label class="text-xs font-bold text-slate-700">Instagram用</label>
+                  ${renderPlatformCheckbox(r, 'Instagram', 'Instagram用', posted, lastPostedAt)}
+                </div>
+                <textarea id="igPost-${r}" rows="6" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">${escapeHtml(post.igPost)}</textarea>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <label class="text-xs font-bold text-slate-700">Facebook用</label>
+                  ${renderPlatformCheckbox(r, 'Facebook', 'Facebook用', posted, lastPostedAt)}
+                </div>
+                <textarea id="fbPost-${r}" rows="5" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">${escapeHtml(post.fbPost)}</textarea>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">修正指示メモ（再生成時に反映）</label>
+              <input id="revision-${r}" type="text" value="${escapeHtml(post.revision)}" placeholder="例：もっと親しみやすい表現にしてください"
+                class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">
+            </div>
+
+            <div class="flex flex-wrap gap-2 justify-end pt-2 border-t border-slate-100">
+              <button onclick="savePost(${r}, '確認待ち')" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                下書き保存
+              </button>
+              <button onclick="savePost(${r}, '承認済')" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white transition">
+                承認済にする
+              </button>
+              <button onclick="publishSelected(${r})" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition">
+                選択したSNSに投稿する
+              </button>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function renderComments(comments) {
+      const container = document.getElementById('commentsContainer');
+      if (!comments || comments.length === 0) {
+        container.innerHTML = '<div class="py-12 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">コメントデータがありません。</div>';
+        return;
+      }
+
+      container.innerHTML = comments.map(c => {
+        const r = c.rowNum;
+        return `
+          <article class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <div class="flex items-center gap-2 text-xs">
+                <span class="font-bold text-slate-800">${escapeHtml(c.platform)}</span>
+                <span class="text-slate-500">${escapeHtml(c.author)}</span>
+                ${c.postId ? `<span class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded">${escapeHtml(c.postId)}</span>` : ''}
+              </div>
+              <div class="flex items-center gap-1.5">
+                ${c.category ? `<span class="text-[11px] font-semibold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full">${escapeHtml(c.category)}</span>` : ''}
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusBadgeClass(c.status)}">${escapeHtml(c.status || '未処理')}</span>
+              </div>
+            </div>
+
+            <div class="bg-slate-50 rounded-xl p-3 text-sm text-slate-800">
+              ${escapeHtml(c.body)}
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">返信案</label>
+              <textarea id="reply-${r}" rows="3" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900">${escapeHtml(c.replyDraft)}</textarea>
+            </div>
+
+            <div class="flex flex-wrap gap-2 justify-end">
+              <button onclick="saveComment(${r}, '確認待ち')" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                下書き保存
+              </button>
+              <button onclick="saveComment(${r}, '承認済')" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white transition">
+                承認済にする
+              </button>
+              ${c.status === '返信済'
+                ? `<span class="inline-flex items-center px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ 返信済</span>`
+                : `<button onclick="sendCommentReply(${r})" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition">返信を送信</button>`
+              }
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    async function handleGenerateIdeas() {
+      setButtonsDisabled(true);
+      showToast('AIが投稿ネタを5件提案しています...');
+      try {
+        await callGas('generatePostIdeas');
+        showToast('投稿ネタを5件追加しました。');
+        loadData();
+      } catch (err) {
+        showToast('生成エラー: ' + err.message, true);
+      } finally {
+        setButtonsDisabled(false);
+      }
+    }
+
+    function handleGenerateNextDraft() {
+      const target = (currentData.posts || []).find(p => p.status === '下書き依頼' || p.status === '再生成依頼');
+      if (!target) {
+        showToast('「下書き依頼」または「再生成依頼」の投稿がありません。個別生成したい場合はカード内の「この1件を生成」を押してください。');
+        return;
+      }
+      handleGenerateSingle(target.rowNum);
+    }
+
+    async function handleGenerateSingle(rowNum) {
+      const toneEl = document.getElementById(`tone-${rowNum}`);
+      const tone = toneEl ? toneEl.value : 'buzz';
+      setButtonsDisabled(true);
+      showToast('AIが下書きを生成しています...');
+      try {
+        await callGas('generateSingleDraft', rowNum, tone);
+        showToast('下書きを生成しました。');
+        loadData();
+      } catch (err) {
+        showToast('下書き生成エラー: ' + err.message, true);
+      } finally {
+        setButtonsDisabled(false);
+      }
+    }
+
+    async function handleFetchComments() {
+      setButtonsDisabled(true);
+      showToast('Instagram / Facebook / X からコメントを取得中...');
+      try {
+        const res = await callGas('fetchCommentsFromSns');
+        showToast((res && res.message) || 'コメントを取得しました。');
+        switchTab('comments');
+        loadData();
+      } catch (err) {
+        showToast('コメント取得エラー: ' + err.message, true);
+      } finally {
+        setButtonsDisabled(false);
+      }
+    }
+
+    async function handleProcessNextComment() {
+      const target = (currentData.comments || []).find(c => c.status === '未処理' || !c.category);
+      if (!target) {
+        showToast('未判定のコメントはありません。');
+        return;
+      }
+      setButtonsDisabled(true);
+      showToast('AIがコメントを判定しています...');
+      try {
+        await callGas('processSingleComment', target.rowNum);
+        showToast('コメントを判定しました。');
+        loadData();
+      } catch (err) {
+        showToast('コメント判定エラー: ' + err.message, true);
+      } finally {
+        setButtonsDisabled(false);
+      }
+    }
+
+    async function savePost(rowNum, status) {
+      const payload = {
+        title: document.getElementById(`title-${rowNum}`).value,
+        memo: document.getElementById(`memo-${rowNum}`).value,
+        status: status,
+        xPost: document.getElementById(`xPost-${rowNum}`).value,
+        igPost: document.getElementById(`igPost-${rowNum}`).value,
+        fbPost: document.getElementById(`fbPost-${rowNum}`).value,
+        revision: document.getElementById(`revision-${rowNum}`).value
+      };
+      showToast('保存中...');
+      try {
+        await callGas('updatePostFromUi', rowNum, payload);
+        showToast(`ステータスを「${status}」に更新しました。`);
+        loadData();
+      } catch (err) {
+        showToast('保存エラー: ' + err.message, true);
+      }
+    }
+
+    async function saveComment(rowNum, status) {
+      const payload = {
+        replyDraft: document.getElementById(`reply-${rowNum}`).value,
+        status: status
+      };
+      showToast('保存中...');
+      try {
+        await callGas('updateCommentFromUi', rowNum, payload);
+        showToast(`コメントを「${status}」に更新しました。`);
+        loadData();
+      } catch (err) {
+        showToast('保存エラー: ' + err.message, true);
+      }
+    }
+
+    async function sendCommentReply(rowNum) {
+      const replyText = document.getElementById(`reply-${rowNum}`).value;
+      if (!replyText.trim()) {
+        showToast('返信文を入力してください。', true);
+        return;
+      }
+      showToast('コメントへ返信を送信中...');
+      try {
+        const res = await callGas('replyToCommentFromUi', rowNum, replyText);
+        if (res && res.ok) {
+          showToast(res.message || '返信を送信しました。');
+          loadData();
+        } else {
+          showToast((res && res.message) ? res.message : '返信に失敗しました。', true);
+        }
+      } catch (err) {
+        showToast('返信エラー: ' + err.message, true);
+      }
+    }
+
+    async function publishSelected(rowNum) {
+      const checked = Array.from(document.querySelectorAll(`.pub-check-${rowNum}:checked`)).map(el => el.value);
+      if (checked.length === 0) {
+        showToast('投稿するSNSにチェックを入れてください。', true);
+        return;
+      }
+
+      const payload = {
+        title: document.getElementById(`title-${rowNum}`).value,
+        memo: document.getElementById(`memo-${rowNum}`).value,
+        status: '承認済',
+        xPost: document.getElementById(`xPost-${rowNum}`).value,
+        igPost: document.getElementById(`igPost-${rowNum}`).value,
+        fbPost: document.getElementById(`fbPost-${rowNum}`).value,
+        revision: document.getElementById(`revision-${rowNum}`).value
+      };
+
+      showToast(`${checked.join(' / ')} へ投稿中...`);
+      try {
+        await callGas('updatePostFromUi', rowNum, payload);
+        const results = await callGas('publishPostFromUi', rowNum, checked);
+        const msgs = (results || []).map(r => `【${r.platform}】${r.message}`).join(' ');
+        const hasError = (results || []).some(r => !r.ok);
+        showToast(msgs || '投稿処理が完了しました。', hasError);
+        loadData();
+      } catch (err) {
+        showToast('投稿エラー: ' + err.message, true);
+      }
+    }
+
+    function handleImageUpload(rowNum, input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async function(e) {
+        const base64Data = e.target.result.split(',')[1];
+        showToast('画像をアップロード中...');
+        try {
+          await callGas('uploadPostImage', rowNum, file.name, file.type, base64Data);
+          showToast('参照画像をアップロードしました。');
+          loadData();
+        } catch (err) {
+          showToast('画像アップロードエラー: ' + err.message, true);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function openDeleteModal(rowNum, postId) {
+      pendingDeleteRow = rowNum;
+      document.getElementById('deleteTargetId').textContent = postId;
+      document.getElementById('deleteModal').classList.remove('hidden');
+    }
+
+    function closeDeleteModal() {
+      pendingDeleteRow = null;
+      document.getElementById('deleteModal').classList.add('hidden');
+    }
+
+    async function confirmDeletePost() {
+      if (!pendingDeleteRow) return;
+      const rowNum = pendingDeleteRow;
+      closeDeleteModal();
+      showToast('削除中...');
+      try {
+        await callGas('deletePostFromUi', rowNum);
+        showToast('投稿を削除しました。');
+        loadData();
+      } catch (err) {
+        showToast('削除エラー: ' + err.message, true);
+      }
+    }
+
+    window.addEventListener('load', () => {
+      loadData();
+      checkMetaToken();
+    });
+  </script>
+</body>
+</html>
