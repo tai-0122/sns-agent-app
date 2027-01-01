@@ -113,8 +113,33 @@
     <span class="spinner mr-2 align-middle"></span>読み込み中...
   </div>
 
-  <!-- 投稿管理一覧 -->
+  <!-- 投稿ページネーションバー（上部） -->
+  <div id="postPaginationTop" class="hidden mb-3 flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-sm">
+    <button onclick="changePostPage(-1)" id="prevPostBtnTop" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none text-slate-700 transition whitespace-nowrap">
+      ← 前へ
+    </button>
+    <div class="flex items-center gap-2 min-w-0">
+      <select id="postSelectTop" onchange="jumpToPostPage(Number(this.value))" class="text-xs sm:text-sm font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 max-w-[160px] sm:max-w-[260px] truncate"></select>
+      <span id="postPageIndicatorTop" class="text-xs text-slate-500 font-medium whitespace-nowrap"></span>
+    </div>
+    <button onclick="changePostPage(1)" id="nextPostBtnTop" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none text-slate-700 transition whitespace-nowrap">
+      次へ →
+    </button>
+  </div>
+
+  <!-- 投稿管理一覧（1件表示） -->
   <div id="postsContainer" class="space-y-4"></div>
+
+  <!-- 投稿ページネーションバー（下部） -->
+  <div id="postPaginationBottom" class="hidden mt-3 flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-sm">
+    <button onclick="changePostPage(-1)" id="prevPostBtnBottom" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none text-slate-700 transition whitespace-nowrap">
+      ← 前へ
+    </button>
+    <span id="postPageIndicatorBottom" class="text-xs text-slate-500 font-medium whitespace-nowrap"></span>
+    <button onclick="changePostPage(1)" id="nextPostBtnBottom" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none text-slate-700 transition whitespace-nowrap">
+      次へ →
+    </button>
+  </div>
 
   <!-- コメント一覧 -->
   <div id="commentsContainer" class="hidden space-y-4"></div>
@@ -172,6 +197,7 @@
     let currentData = { posts: [], comments: [] };
     let activeTab = 'posts';
     let pendingDeleteRow = null;
+    let currentPostIndex = 0;
 
     function showToast(message, isError = false) {
       const el = document.getElementById('toast');
@@ -199,6 +225,7 @@
       const isPosts = tab === 'posts';
       document.getElementById('postsContainer').classList.toggle('hidden', !isPosts);
       document.getElementById('commentsContainer').classList.toggle('hidden', isPosts);
+      updatePostPaginationVisibility();
 
       document.getElementById('tabPosts').className = isPosts
         ? 'flex-1 py-2.5 text-sm font-bold text-indigo-600 border-b-2 border-indigo-600 transition'
@@ -206,6 +233,30 @@
       document.getElementById('tabComments').className = !isPosts
         ? 'flex-1 py-2.5 text-sm font-bold text-indigo-600 border-b-2 border-indigo-600 transition'
         : 'flex-1 py-2.5 text-sm font-bold text-slate-500 border-b-2 border-transparent hover:text-slate-700 transition';
+    }
+
+    function updatePostPaginationVisibility() {
+      const hasPosts = activeTab === 'posts' && currentData.posts && currentData.posts.length > 0;
+      document.getElementById('postPaginationTop').classList.toggle('hidden', !hasPosts);
+      document.getElementById('postPaginationBottom').classList.toggle('hidden', !hasPosts);
+    }
+
+    function changePostPage(delta) {
+      const total = (currentData.posts || []).length;
+      if (total === 0) return;
+      const next = Math.max(0, Math.min(total - 1, currentPostIndex + delta));
+      if (next === currentPostIndex) return;
+      currentPostIndex = next;
+      renderPosts(currentData.posts);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function jumpToPostPage(index) {
+      const total = (currentData.posts || []).length;
+      if (index < 0 || index >= total) return;
+      currentPostIndex = index;
+      renderPosts(currentData.posts);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function escapeHtml(str) {
@@ -336,11 +387,38 @@
     function renderPosts(posts) {
       const container = document.getElementById('postsContainer');
       if (!posts || posts.length === 0) {
+        updatePostPaginationVisibility();
         container.innerHTML = '<div class="py-12 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">投稿データがありません。</div>';
         return;
       }
 
-      container.innerHTML = posts.map(post => {
+      if (currentPostIndex >= posts.length) {
+        currentPostIndex = Math.max(0, posts.length - 1);
+      }
+
+      updatePostPaginationVisibility();
+
+      // ページネーションUI更新
+      const total = posts.length;
+      const indicatorText = `${currentPostIndex + 1} / ${total} 件`;
+      document.getElementById('postPageIndicatorTop').textContent = indicatorText;
+      document.getElementById('postPageIndicatorBottom').textContent = indicatorText;
+
+      const isFirst = currentPostIndex === 0;
+      const isLast = currentPostIndex === total - 1;
+      document.getElementById('prevPostBtnTop').disabled = isFirst;
+      document.getElementById('prevPostBtnBottom').disabled = isFirst;
+      document.getElementById('nextPostBtnTop').disabled = isLast;
+      document.getElementById('nextPostBtnBottom').disabled = isLast;
+
+      const selectEl = document.getElementById('postSelectTop');
+      selectEl.innerHTML = posts.map((p, idx) => {
+        const label = p.title ? `${p.id}: ${p.title}` : p.id;
+        return `<option value="${idx}" ${idx === currentPostIndex ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+      }).join('');
+
+      const post = posts[currentPostIndex];
+      container.innerHTML = [post].map(post => {
         const r = post.rowNum;
         const posted = post.postedPlatforms || [];
         const lastPostedAt = post.lastPostedAt || {};
